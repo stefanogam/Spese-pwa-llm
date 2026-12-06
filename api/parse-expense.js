@@ -1,0 +1,204 @@
+// api/parse-expense.js
+//
+// Funzione serverless per Vercel: riceve una frase in linguaggio naturale
+// (es. dettata a voce nella PWA "Spese Mensili") e restituisce i campi
+// della spesa già pronti per il form.
+//
+// La chiave Gemini resta qui, nelle variabili d'ambiente di Vercel, e non
+// raggiunge mai il telefono.
+//
+// Variabili d'ambiente da impostare su Vercel:
+//   GEMINI_API_KEY   (obbligatoria) la chiave dell'API Gemini
+//   APP_TOKEN        (consigliata)  parola segreta condivisa con la PWA;
+//                                   se impostata, le richieste senza di essa
+//                                   vengono rifiutate
+//   ALLOWED_ORIGIN   (consigliata)  origine autorizzata, es.
+//                                   https://tuonome.github.io
+//                                   (più origini separate da virgola)
+//   GEMINI_MODEL     (facoltativa)  nome del modello; default qui sotto
+
+const DEFAULT_MODEL = "gemini-3.8-flash";
+const MAX_TEXT_LENGTH = 500;
+const MAX_CATEGORIES = 40;
+
+// Schema della risposta: Gemini è vincolato a restituire esattamente questi
+// campi, così la PWA non deve interpretare testo libero.
+const RESPONSE_SCHEMA = {
+  type: "object",
+  properties: {
+    amount: { type: "number", nullable: true },
+    date: { type: "string", nullable: true },
+    category: { type: "string", nullable: true },
+    description: { type: "string", nullable: true },
+    notes: { type: "string", nullable: true }
+  },
+  required: ["amount", "date", "category", "description"],
+  propertyOrdering: ["amount", "date", "category", "description", "notes"]
+};
+
+function buildInstruction(today, categories) {
+  return [
+    "Sei un estrattore di dati per un'app personale di spese, in italiano.",
+    "Ricevi una frase dettata a voce o scritta e restituisci i campi della spesa.",
+    `Oggi è ${today} (formato AAAA-MM-GG).`,
+    "",
+    "Regole:",
+    "- amount: solo il numero in euro, con il punto come separatore decimale.",
+    '  "ventitré e cinquanta", "23,50", "23 e 50" valgono tutti 23.50.',
+    "  Se l'importo non è deducibile con certezza, metti null.",
+    "- date: formato AAAA-MM-GG. Risolvi le espressioni relative rispetto a oggi",
+    '  ("oggi", "ieri", "l\'altro ieri", "lunedì scorso", "il 5"). Se non è',
+    "  indicata alcuna data, usa la data di oggi.",
+    "- category: scegli ESATTAMENTE una voce dall'elenco categorie fornito,",
+    "  copiandola carattere per carattere. Se nessuna è chiaramente adatta,",
+    "  metti null: è preferibile lasciare vuoto piuttosto che indovinare.",
+    "- description: da 1 a 4 parole, iniziale maiuscola, senza importo né data",
+    '  (es. "Benzina", "Pizza con amici", "Bolletta luce").',
+    "- notes: eventuale dettaglio in più detto dall'utente e non riconducibile",
+    "  agli altri campi; altrimenti null.",
+    "",
+    "Categorie disponibili:",
+    categories.map(category => `- ${category}`).join("\n")
+  ].join("\n");
+}
+
+function applyCors(req, res) {
+  const allowed = String(process.env.ALLOWED_ORIGIN || "")
+    .split(",")
+    .map(origin => origin.trim())
+    .filter(Boolean);
+  const origin = req.headers.origin || "";
+
+  if (!allowed.length) {
+    // Nessuna origine configurata: si accetta qualunque chiamante.
+    // Imposta ALLOWED_ORIGIN su Vercel per restringere.
+    res.setHeader("Access-Control-Allow-Origin", "*");
+  } else if (allowed.includes(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+  } else {
+    return false;
+  }
+
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-App-Token");
+  res.setHeader("Access-Control-Max-Age", "86400");
+  return true;
+}
+
+export default async function handler(req, res) {
+  const originAllowed = applyCors(req, res);
+
+  if (req.method === "OPTIONS") {
+    res.status(originAllowed ? 204 : 403).end();
+    return;
+  }
+
+  if (!originAllowed) {
+    res.status(403).json({ error: "Origine non autorizzata." });
+    return;
+  }
+
+  if (req.method !== "POST") {
+    res.status(405).json({ error: "Usa POST." });
+    return;
+  }
+
+  const expectedToken = process.env.APP_TOKEN;
+  if (expectedToken && req.headers["x-app-token"] !== expectedToken) {
+    res.status(401).json({ error: "Token non valido." });
+    return;
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    res.status(500).json({ error: "GEMINI_API_KEY non configurata su Vercel." });
+    return;
+  }
+
+  // Il body può arrivare già come oggetto (Vercel lo fa di suo) o come stringa.
+  let body = req.body;
+  if (typeof body === "string") {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      res.status(400).json({ error: "Body non valido." });
+      return;
+    }
+  }
+  body = body || {};
+
+  const text = String(body.text || "").trim().slice(0, MAX_TEXT_LENGTH);
+  if (!text) {
+    res.status(400).json({ error: "Nessun testo da interpretare." });
+    return;
+  }
+
+  const categories = Array.isArray(body.categories)
+    ? body.categories.map(c => String(c).slice(0, 60)).filter(Boolean).slice(0, MAX_CATEGORIES)
+    : [];
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(String(body.today || ""))
+    ? body.today
+    : new Date().toISOString().slice(0, 10);
+
+  const model = process.env.GEMINI_MODEL || DEFAULT_MODEL;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+  try {
+    const geminiResponse = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: buildInstruction(today, categories) }] },
+        contents: [{ role: "user", parts: [{ text }] }],
+        generationConfig: {
+          temperature: 0,
+          responseMimeType: "application/json",
+          responseSchema: RESPONSE_SCHEMA
+        }
+      })
+    });
+
+    if (!geminiResponse.ok) {
+      const detail = await geminiResponse.text();
+      console.error("Errore Gemini:", geminiResponse.status, detail.slice(0, 500));
+      res.status(502).json({ error: `Il servizio di interpretazione ha risposto ${geminiResponse.status}.` });
+      return;
+    }
+
+    const payload = await geminiResponse.json();
+    const rawText = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!rawText) {
+      res.status(502).json({ error: "Risposta vuota dal modello." });
+      return;
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      res.status(502).json({ error: "Risposta del modello non leggibile." });
+      return;
+    }
+
+    // Normalizzazione difensiva: la PWA riceve solo valori già validi.
+    const amount = Number(parsed.amount);
+    const dateValid = /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.date || ""));
+    const category = categories.includes(parsed.category) ? parsed.category : null;
+
+    res.status(200).json({
+      amount: Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) / 100 : null,
+      date: dateValid ? parsed.date : today,
+      category,
+      description: parsed.description ? String(parsed.description).slice(0, 80) : "",
+      notes: parsed.notes ? String(parsed.notes).slice(0, 200) : "",
+      sourceText: text
+    });
+  } catch (error) {
+    console.error("Errore interno:", error);
+    res.status(500).json({ error: "Errore nell'interpretazione della frase." });
+  }
+}
