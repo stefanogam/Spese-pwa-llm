@@ -1,0 +1,642 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spese Mensili</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="styles.css" />
+  <meta name="theme-color" content="#0f172a" />
+</head>
+<body>
+  <div class="app">
+    <header class="app-header">
+      <div class="app-title">
+        <h1>Spese Mensili</h1>
+        <p><span id="currentMonthLabel"></span> · <span id="appVersion">V.116</span></p>
+      </div>
+      <button id="installButton" class="secondary hidden">Installa</button>
+    </header>
+
+    <main>
+      <section id="dashboardView" class="view active">
+        <div class="card compact">
+          <label class="home-month-selector">
+            Mese da visualizzare
+            <button id="homeMonthPickerButton" class="month-picker-trigger secondary" type="button">Seleziona mese</button>
+            <select id="homeMonthSelect" class="month-picker-hidden" aria-hidden="true" tabindex="-1"></select>
+          </label>
+        </div>
+
+        <div class="card month-status-card">
+          <details id="monthStatusPanel">
+            <summary class="month-status-summary">
+              <strong>Stato del mese</strong>
+              <span id="monthStatusBadge" class="month-status-badge">—</span>
+            </summary>
+            <div id="monthStatus"></div>
+          </details>
+        </div>
+
+        <div class="card compact version-card">
+          <span>Versione app</span>
+          <strong>V.116</strong>
+        </div>
+
+        <div class="card hero">
+          <p>Spese escluse i voucher</p>
+          <h2 id="monthlyTotal">0,00 €</h2>
+          <div class="budget-row">
+            <span>Budget mensile</span>
+            <strong id="monthlyBudget">0,00 €</strong>
+          </div>
+          <div class="progress">
+            <div id="monthlyProgressBar"></div>
+          </div>
+          <p id="monthlyStatus" class="status"></p>
+
+          <div class="budget-detail">
+            <span>Spese registrate</span>
+            <strong id="monthlyGrossTotal">0,00 €</strong>
+          </div>
+          <div class="budget-detail">
+            <span>Spese escluse i voucher</span>
+            <strong id="monthlyNetTotalDetail">0,00 €</strong>
+          </div>
+          <div class="budget-detail">
+            <span>Di cui voucher</span>
+            <strong id="monthlyVoucherTotal">0,00 €</strong>
+          </div>
+          <div class="budget-detail">
+            <span>Di cui rimborsi generici</span>
+            <strong id="monthlyGenericReimbursementTotal">0,00 €</strong>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Ultime spese</h3>
+          <div id="latestExpenses"></div>
+        </div>
+
+        <div class="card">
+          <h3>Categorie critiche</h3>
+          <div id="criticalCategories"></div>
+        </div>
+      </section>
+
+      <section id="addView" class="view">
+        <div class="card">
+          <h2>Aggiungi spesa</h2>
+          <form id="expenseForm">
+            <div id="voiceEntry" class="voice-entry hidden">
+              <button type="button" id="voiceButton" class="voice-button">🎤 Detta la spesa</button>
+              <button type="button" id="voiceTypeButton" class="secondary small">Scrivi a parole</button>
+              <div id="voiceTypeRow" class="voice-type-row hidden">
+                <input id="voiceTextInput" type="text" placeholder="Es. 23,50 di spesa al super ieri" autocomplete="off" />
+                <button type="button" id="voiceTextSend" class="secondary small">Interpreta</button>
+              </div>
+              <div id="voiceStatus" class="voice-status hidden"></div>
+            </div>
+
+            <div id="smsBasket" class="sms-basket hidden"></div>
+            <button type="button" class="secondary small sms-paste-button" onclick="pasteSmsFromClipboard()">📋 Incolla da SMS banca</button>
+
+            <details class="optional-fields">
+              <summary>Rimborso generico</summary>
+              <label class="checkbox-row">
+                <input id="isGenericReimbursement" type="checkbox" />
+                <span>Questo inserimento è un rimborso generico</span>
+              </label>
+            </details>
+
+            <label>
+              Importo totale
+              <input id="amount" type="number" step="0.01" min="0" placeholder="Es. 250.00" required />
+              <span id="amountHint" class="hint">Importo della spesa.</span>
+            </label>
+
+            <label>
+              Categoria
+              <select id="category" required></select>
+              <span id="categorySplitHint" class="hint"></span>
+            </label>
+
+            <label>
+              Data competenza
+              <input id="date" type="date" required />
+            </label>
+
+            <div id="expenseOnlyFields">
+              <div class="analytics-fields">
+                <label>
+                  Data pagamento
+                  <input id="paidDate" type="date" />
+                </label>
+
+                <label>
+                  Tipo spesa
+                  <select id="needType">
+                    <option>Necessaria</option>
+                    <option selected>Utile</option>
+                    <option>Rimandabile</option>
+                    <option>Superflua</option>
+                  </select>
+                </label>
+
+                <label>
+                  Ricorrenza
+                  <select id="recurrenceType">
+                    <option selected>Una tantum</option>
+                    <option>Ricorrente</option>
+                    <option>Annuale</option>
+                    <option>Plurimensile</option>
+                    <option>Abbonamento</option>
+                  </select>
+                </label>
+
+                <label>
+                  Risparmiabile
+                  <select id="savingPotential">
+                    <option>No</option>
+                    <option selected>Parzialmente</option>
+                    <option>Sì</option>
+                  </select>
+                </label>
+              </div>
+
+              <details class="optional-fields">
+                <summary>Fornitore e tag</summary>
+                <label>
+                  Fornitore / negozio
+                  <input id="merchant" type="text" list="merchantSuggestions" placeholder="Es. Coop, Amazon, bar, assicurazione" />
+                </label>
+
+                <label class="analytics-tags-field">
+                  Tag
+                  <input id="expenseTags" type="text" placeholder="Es. lavoro, figli, auto, weekend" />
+                </label>
+              </details>
+
+              <div id="singlePaymentMethodBox">
+                <label>
+                  Metodo pagamento
+                  <select id="paymentMethod">
+                    <option>Contanti</option>
+                    <option>Carta</option>
+                    <option selected>Bancomat</option>
+                    <option>Bonifico</option>
+                    <option>Voucher</option>
+                    <option>Altro</option>
+                  </select>
+                </label>
+
+                <button id="addPaymentMethodButton" class="secondary small" type="button">+ Aggiungi metodo</button>
+              </div>
+
+              <div id="paymentSplitBox" class="payment-split-box hidden">
+                <div class="section-title compact-title">
+                  <strong>Metodi di pagamento</strong>
+                  <button id="addPaymentSplitRowButton" class="secondary small" type="button">+ Aggiungi metodo</button>
+                </div>
+
+                <div id="paymentSplitRows" class="payment-split-rows"></div>
+                <p id="paymentSplitHint" class="hint">La somma dei metodi deve coincidere con l'importo totale.</p>
+              </div>
+
+              <label class="checkbox-row">
+                <input id="isMultiMonth" type="checkbox" />
+                <span>Spesa plurimensile</span>
+              </label>
+
+              <div id="multiMonthOptions" class="nested-box hidden">
+                <label>
+                  Numero di mesi
+                  <input id="numberOfMonths" type="number" min="2" step="1" value="2" />
+                </label>
+                <p class="hint">
+                  L'importo verrà suddiviso in quote mensili. Esempio: 300 € per 3 mesi genera 100 € al mese.
+                </p>
+              </div>
+            </div>
+
+            <label>
+              Descrizione
+              <input id="description" type="text" placeholder="Es. Assicurazione auto / rimborso carburante" />
+            </label>
+            <datalist id="merchantSuggestions"></datalist>
+
+            <button id="saveExpenseButton" type="submit">Salva spesa</button>
+          </form>
+        </div>
+
+              </section>
+
+      <section id="expensesView" class="view">
+        <div class="card">
+          <div class="section-title expenses-title-row">
+            <div class="title-with-total expenses-title-with-csv">
+              <div class="title-and-csv">
+                <h2>Spese</h2>
+                <button id="exportCsvButton" class="secondary small">CSV</button>
+              </div>
+              <span id="visibleExpensesTotal" class="section-total">Totale: 0,00 €</span>
+            </div>
+          </div>
+
+          <details class="expenses-period-filter" id="expensesPeriodFilterPanel">
+            <summary class="filter-header">
+              <strong>Periodo</strong>
+              <span id="expensesPeriodSummary" class="filter-summary">Mese corrente</span>
+            </summary>
+
+            <div class="expenses-period-content">
+              <label class="expenses-month-selector">
+                Selezione rapida mese
+                <button id="expensesMonthPickerButton" class="month-picker-trigger secondary" type="button">Seleziona mese</button>
+                <select id="expensesMonthSelect" class="month-picker-hidden" aria-hidden="true" tabindex="-1"></select>
+              </label>
+
+              <div class="expenses-date-range">
+                <label>
+                  Dal
+                  <input id="expensesDateFrom" type="date" />
+                </label>
+
+                <label>
+                  Al
+                  <input id="expensesDateTo" type="date" />
+                </label>
+              </div>
+
+              <div class="filter-actions">
+                <button id="applyExpensesPeriodButton" class="secondary small" type="button">Applica</button>
+                <button id="currentExpensesMonthButton" class="secondary small" type="button">Mese corrente</button>
+              </div>
+            </div>
+          </details>
+
+          <details class="expense-category-filter" id="expenseCategoryFilterPanel">
+            <summary class="filter-header">
+              <strong>Categorie</strong>
+              <span id="expenseCategoryFilterSummary" class="filter-summary">Tutte</span>
+            </summary>
+
+            <div class="filter-actions">
+              <button id="selectAllExpenseCategoriesButton" class="secondary small" type="button">Tutte</button>
+              <button id="selectNoExpenseCategoriesButton" class="secondary small" type="button">Nessuna</button>
+            </div>
+
+            <div id="expenseCategoryFilter" class="category-filter-options"></div>
+          </details>
+
+          <details class="expense-search-filter" id="expenseDescriptionSearchPanel">
+            <summary class="filter-header">
+              <strong>Descrizione</strong>
+              <span id="expenseDescriptionSearchSummary" class="filter-summary">Nessuna ricerca</span>
+            </summary>
+
+            <div class="expense-search-content">
+              <label>
+                Testo da cercare
+                <input id="expenseDescriptionSearchInput" type="search" placeholder="Cerca nella descrizione..." />
+              </label>
+
+              <div class="filter-actions">
+                <button id="applyExpenseDescriptionSearchButton" class="secondary small" type="button">Applica</button>
+                <button id="clearExpenseDescriptionSearchButton" class="secondary small" type="button">Cancella</button>
+              </div>
+            </div>
+          </details>
+
+          <div id="expensesList"></div>
+        </div>
+
+        <div class="card">
+          <div class="section-title expenses-title-row">
+            <div class="title-with-total">
+              <h2>Rimborsi</h2>
+              <span id="visibleReimbursementsTotal" class="section-total">Totale: 0,00 €</span>
+            </div>
+          </div>
+          <div id="genericReimbursementsList"></div>
+        </div>
+      </section>
+
+      <section id="reportView" class="view">
+        <div class="card">
+          <h2>Report spese</h2>
+
+          <div class="report-presets" role="group" aria-label="Periodo rapido">
+            <button type="button" class="secondary small" data-report-preset="3">3 mesi</button>
+            <button type="button" class="secondary small" data-report-preset="6">6 mesi</button>
+            <button type="button" class="secondary small" data-report-preset="12">12 mesi</button>
+            <button id="multiReportCurrentButton" type="button" class="secondary small">Mese corrente</button>
+          </div>
+
+          <details class="expense-category-filter" id="multiReportOptionsPanel">
+            <summary class="filter-header">
+              <strong>Periodo e opzioni</strong>
+              <span id="multiReportOptionsSummary" class="filter-summary"></span>
+            </summary>
+
+            <div class="multi-report-controls">
+              <label>
+                Mese di riferimento
+                <button id="multiReportReferenceMonthButton" class="month-picker-trigger secondary" type="button">Seleziona mese</button>
+                <input id="multiReportReferenceMonth" class="month-picker-hidden" type="month" />
+              </label>
+
+              <div class="multi-report-selectors">
+                <label>
+                  Mesi precedenti
+                  <select id="multiReportMonthsBefore"></select>
+                </label>
+
+                <label>
+                  Mesi successivi
+                  <select id="multiReportMonthsAfter"></select>
+                </label>
+              </div>
+            </div>
+
+            <div class="report-mode-controls">
+              <label>
+                Valore mostrato
+                <select id="multiReportMetricSelect">
+                  <option value="net">Budget netto</option>
+                  <option value="gross">Totale registrato</option>
+                  <option value="voucher">Voucher</option>
+                </select>
+              </label>
+              <label class="report-toggle">
+                <input type="checkbox" id="multiReportPercentageToggle" />
+                <span>Vista percentuale (composizione)</span>
+              </label>
+              <label class="report-toggle">
+                <input type="checkbox" id="multiReportExcludeVoucherToggle" />
+                <span>Escludi la quota voucher</span>
+              </label>
+            </div>
+          </details>
+
+          <details class="expense-category-filter" id="multiReportCategoryFilterPanel">
+            <summary class="filter-header">
+              <strong>Categorie</strong>
+              <span id="multiReportCategoryFilterSummary" class="filter-summary">Tutte</span>
+            </summary>
+
+            <div class="filter-actions">
+              <button id="selectAllMultiReportCategoriesButton" class="secondary small" type="button">Tutte</button>
+              <button id="selectNoMultiReportCategoriesButton" class="secondary small" type="button">Nessuna</button>
+            </div>
+
+            <div id="multiReportCategoryFilter" class="category-filter-options"></div>
+          </details>
+
+          <div id="multiReportSummary" class="multi-report-summary"></div>
+          <div id="multiReportProjection" class="report-projection hidden"></div>
+
+          <div class="chart-wrapper" aria-label="Grafico report spese">
+            <canvas id="multiReportChart" width="900" height="520"></canvas>
+          </div>
+          <p class="hint">Tocca una pila o una colonna per vedere le singole spese di quella categoria/mese.</p>
+          <div id="multiReportMonthDetail" class="month-detail-panel hidden"></div>
+
+          <div id="multiReportLegend" class="chart-legend"></div>
+
+          <h3 class="report-subtitle">Totali per categoria</h3>
+          <p class="hint">Tocca una cella per vedere le spese. La variazione confronta ogni mese con la media del periodo.</p>
+          <div id="multiReportTable"></div>
+
+          <h3 class="report-subtitle">Categoria in evidenza</h3>
+          <label class="report-month-selector">
+            Categoria da analizzare
+            <select id="categoryTrendSelect"></select>
+          </label>
+          <div id="categoryTrendSummary" class="multi-report-summary"></div>
+          <div class="chart-wrapper category-trend-wrapper" aria-label="Grafico andamento categoria">
+            <canvas id="categoryTrendChart" width="760" height="360"></canvas>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Opportunità di risparmio</h2>
+          <div id="savingsOpportunityReport"></div>
+        </div>
+      </section>
+
+
+      <section id="familyBudgetView" class="view">
+        <div class="card">
+          <h2>Bilancio familiare</h2>
+
+          <details class="family-income-panel">
+            <summary class="filter-header">
+              <strong>Entrate</strong>
+            </summary>
+
+            <form id="familyIncomeForm" class="family-income-form">
+              <input id="incomeId" type="hidden" />
+
+              <label>
+                Mese
+                <button id="incomeMonthButton" class="month-picker-trigger secondary" type="button">Seleziona mese</button>
+                <input id="incomeMonth" class="month-picker-hidden" type="month" required />
+              </label>
+
+              <label>
+                Descrizione
+                <input id="incomeDescription" type="text" placeholder="Es. Stipendio, assegno, extra" required />
+              </label>
+
+              <label>
+                Importo
+                <input id="incomeAmount" type="number" step="0.01" min="0" placeholder="Es. 1800.00" required />
+              </label>
+
+              <div class="filter-actions">
+                <button id="saveIncomeButton" type="submit">Salva entrata</button>
+                <button id="cancelIncomeEditButton" class="secondary small hidden" type="button">Annulla modifica</button>
+              </div>
+            </form>
+
+            <div id="familyIncomeList" class="settings-list"></div>
+          </details>
+        </div>
+
+        <div class="card">
+          <div class="section-title">
+            <h2>Report bilancio</h2>
+          </div>
+
+          <details class="family-budget-filter-panel">
+            <summary class="filter-header">
+              <strong>Filtri</strong>
+              <span id="familyBudgetFilterSummary" class="filter-summary">Mese corrente</span>
+            </summary>
+
+            <div class="multi-report-controls family-budget-controls">
+              <label>
+                Mese di riferimento
+                <button id="familyBudgetReferenceMonthButton" class="month-picker-trigger secondary" type="button">Seleziona mese</button>
+                <input id="familyBudgetReferenceMonth" class="month-picker-hidden" type="month" />
+              </label>
+
+              <div class="multi-report-selectors">
+                <label>
+                  Mesi precedenti
+                  <select id="familyBudgetMonthsBefore"></select>
+                </label>
+
+                <label>
+                  Mesi successivi
+                  <select id="familyBudgetMonthsAfter"></select>
+                </label>
+              </div>
+
+              <button id="familyBudgetCurrentButton" type="button" class="secondary">Torna al mese corrente</button>
+            </div>
+          </details>
+
+          <div id="familyBudgetReport"></div>
+        </div>
+      </section>
+
+      <section id="settingsView" class="view">
+        <div class="card">
+          <h2>Soglie e categorie</h2>
+
+          <div class="threshold-total-box">
+            <label>
+              Budget mensile totale
+              <input id="totalLimit" type="number" step="0.01" min="0" readonly />
+              <span class="hint">Calcolato automaticamente come somma delle soglie delle categorie.</span>
+            </label>
+          </div>
+
+          <form id="categoryForm">
+            <label>
+              Nuova categoria
+              <input id="newCategoryName" type="text" placeholder="Es. Viaggi" />
+            </label>
+            <button type="submit">Aggiungi categoria</button>
+          </form>
+
+          <p class="hint category-list-hint">Tocca una categoria per modificarne soglia, obiettivo e ripartizione.</p>
+          <div id="categoriesList" class="settings-list"></div>
+        </div>
+
+        <div class="card">
+          <h2>Backup</h2>
+          <p class="hint">
+            Esporta un file JSON e tenta anche il salvataggio su Google Drive. Il ripristino usa la copia più recente tra locale e Drive.
+          </p>
+          <div class="backup-actions">
+            <button id="exportJsonButton" type="button">Backup JSON + Google Drive</button>
+            <label class="import-button">
+              Ripristina da JSON/Drive
+              <input id="importJsonInput" type="file" accept="application/json,.json" />
+            </label>
+            <button id="exportDriveButton" type="button" class="secondary">Salva su Google Drive</button>
+            <button id="importDriveButton" type="button" class="secondary">Ripristina backup più recente</button>
+            <button id="verifyDriveButton" type="button" class="secondary">Verifica Google Drive</button>
+          </div>
+          <div id="backupStatusPanel" class="backup-status-panel"></div>
+        </div>
+
+        <div class="card">
+          <h2>Dettatura spese</h2>
+          <p class="hint">
+            Per dettare le spese serve l'indirizzo del tuo servizio su Vercel, che interpreta la frase.
+            Indirizzo e parola segreta restano su questo dispositivo: non finiscono nei backup né nel sito.
+          </p>
+          <label>
+            Indirizzo del servizio
+            <input id="aiEndpointInput" type="url" inputmode="url" autocomplete="off" placeholder="https://tuo-progetto.vercel.app/api/parse-expense" />
+          </label>
+          <label>
+            Parola segreta (se impostata su Vercel)
+            <input id="aiTokenInput" type="password" autocomplete="off" placeholder="Facoltativa" />
+          </label>
+          <div class="settings-actions">
+            <button id="saveAiConfigButton" type="button">Salva</button>
+            <button id="testAiConfigButton" type="button" class="secondary">Prova la connessione</button>
+            <button id="clearAiConfigButton" type="button" class="secondary">Rimuovi</button>
+          </div>
+          <div id="aiConfigStatus" class="ai-config-status"></div>
+        </div>
+
+        <div class="card danger-zone">
+          <h3>Gestione dati</h3>
+          <p>I dati restano nel browser. Il backup su Google Drive è opzionale.</p>
+          <button id="resetDataButton" class="danger">Cancella tutti i dati</button>
+        </div>
+      </section>
+    </main>
+
+
+    <div id="dailyBackupModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="dailyBackupTitle">
+      <div class="modal-card">
+        <h2 id="dailyBackupTitle">Backup giornaliero</h2>
+        <p>
+          È consigliato esportare un backup JSON dei dati una volta al giorno.
+        </p>
+        <p class="hint">
+          Verrà creato il backup JSON locale e verrà tentato anche il salvataggio su Google Drive.
+        </p>
+        <div class="modal-actions">
+          <button id="dailyBackupExportButton" type="button">Backup JSON + Google Drive</button>
+          <button id="dailyBackupLaterButton" class="secondary" type="button">Più tardi</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="reclassifyModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="reclassifyTitle">
+      <div class="modal-card reclassify-card">
+        <h3 id="reclassifyTitle">Classifica le spese</h3>
+        <p id="reclassifyProgress" class="hint"></p>
+        <div id="reclassifyBody"></div>
+        <div class="modal-actions">
+          <button type="button" class="secondary" id="reclassifyClose">Chiudi</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="incomeReminderModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="incomeReminderTitle">
+      <div class="modal-card">
+        <h2 id="incomeReminderTitle">Entrata del mese</h2>
+        <p>
+          Non hai ancora registrato nessuna entrata per <span id="incomeReminderMonthLabel"></span>.
+        </p>
+        <p class="hint">
+          Registrarla ogni mese rende più accurato il confronto tra entrate e spese nel Bilancio familiare.
+        </p>
+        <div class="modal-actions">
+          <button id="incomeReminderAddButton" type="button">Aggiungi entrata</button>
+          <button id="incomeReminderLaterButton" class="secondary" type="button">Più tardi</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="appModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="appModalTitle">
+      <div class="modal-card app-modal-card">
+        <h2 id="appModalTitle"></h2>
+        <div id="appModalMessage"></div>
+        <div id="appModalActions" class="modal-actions"></div>
+      </div>
+    </div>
+
+    <nav class="bottom-nav">
+      <button data-view="dashboardView" class="active">Home</button>
+      <button data-view="addView">Aggiungi</button>
+      <button data-view="expensesView">Spese</button>
+      <button data-view="reportView">Report</button>
+      <button data-view="familyBudgetView">Bilancio</button>
+      <button data-view="settingsView">Soglie</button>
+    </nav>
+  </div>
+
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="app.js"></script>
+</body>
+</html>
