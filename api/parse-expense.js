@@ -62,40 +62,59 @@ function buildInstruction(today, categories) {
   ].join("\n");
 }
 
+// Confronto tolerante: le origini si confrontano senza barra finale e
+// ignorando maiuscole/minuscole, perché il browser invia sempre l'host in
+// minuscolo e senza barra, mentre nella variabile è facile scriverlo
+// diversamente. Resta un confronto esatto sul dominio: nessun carattere jolly.
+function normalizeOrigin(value) {
+  return String(value || "").trim().replace(/\/+$/, "").toLowerCase();
+}
+
 function applyCors(req, res) {
   const allowed = String(process.env.ALLOWED_ORIGIN || "")
     .split(",")
-    .map(origin => origin.trim())
+    .map(normalizeOrigin)
     .filter(Boolean);
   const origin = req.headers.origin || "";
+  const normalized = normalizeOrigin(origin);
+
+  // I permessi CORS vengono inviati SEMPRE, anche quando l'origine non è
+  // autorizzata: così il browser lascia leggere il messaggio di errore
+  // all'app, invece di mostrare un generico "impossibile contattare".
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-App-Token");
+  res.setHeader("Access-Control-Max-Age", "86400");
+  res.setHeader("Vary", "Origin");
 
   if (!allowed.length) {
     // Nessuna origine configurata: si accetta qualunque chiamante.
     // Imposta ALLOWED_ORIGIN su Vercel per restringere.
-    res.setHeader("Access-Control-Allow-Origin", "*");
-  } else if (allowed.includes(origin)) {
-    res.setHeader("Access-Control-Allow-Origin", origin);
-    res.setHeader("Vary", "Origin");
-  } else {
-    return false;
+    res.setHeader("Access-Control-Allow-Origin", origin || "*");
+    return { ok: true, origin, allowed };
   }
 
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-App-Token");
-  res.setHeader("Access-Control-Max-Age", "86400");
-  return true;
+  res.setHeader("Access-Control-Allow-Origin", origin || "*");
+  return { ok: allowed.includes(normalized), origin, allowed };
 }
 
 export default async function handler(req, res) {
-  const originAllowed = applyCors(req, res);
+  const cors = applyCors(req, res);
 
+  // Il preflight riceve sempre via libera: l'eventuale rifiuto avviene sulla
+  // richiesta vera, dove può essere spiegato in modo leggibile dall'app.
   if (req.method === "OPTIONS") {
-    res.status(originAllowed ? 204 : 403).end();
+    res.status(204).end();
     return;
   }
 
-  if (!originAllowed) {
-    res.status(403).json({ error: "Origine non autorizzata." });
+  if (!cors.ok) {
+    console.warn("Origine rifiutata:", JSON.stringify({ ricevuta: cors.origin, ammesse: cors.allowed }));
+    res.status(403).json({
+      error: "Origine non autorizzata.",
+      originRicevuta: cors.origin || "(nessuna origine inviata)",
+      originAmmesse: cors.allowed,
+      suggerimento: "Copia il valore di originRicevuta dentro ALLOWED_ORIGIN su Vercel, poi fai Redeploy."
+    });
     return;
   }
 
