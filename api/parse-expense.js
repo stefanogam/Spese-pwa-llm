@@ -166,6 +166,7 @@ export default async function handler(req, res) {
   try {
     const geminiResponse = await fetch(url, {
       method: "POST",
+      signal: AbortSignal.timeout(12000),
       headers: {
         "Content-Type": "application/json",
         "x-goog-api-key": apiKey
@@ -184,7 +185,9 @@ export default async function handler(req, res) {
     if (!geminiResponse.ok) {
       const detail = await geminiResponse.text();
       console.error("Errore Gemini:", geminiResponse.status, detail.slice(0, 500));
-      res.status(502).json({ error: `Il servizio di interpretazione ha risposto ${geminiResponse.status}.` });
+      res.status(502).json({
+        error: `Gemini ha risposto ${geminiResponse.status} per il modello "${model}". Se è 404, il modello non esiste per questa chiave: imposta GEMINI_MODEL su Vercel.`
+      });
       return;
     }
 
@@ -214,10 +217,17 @@ export default async function handler(req, res) {
       category,
       description: parsed.description ? String(parsed.description).slice(0, 80) : "",
       notes: parsed.notes ? String(parsed.notes).slice(0, 200) : "",
-      sourceText: text
+      sourceText: text,
+      originRicevuta: cors.origin || "(nessuna origine inviata)",
+      modello: model
     });
   } catch (error) {
     console.error("Errore interno:", error);
-    res.status(500).json({ error: "Errore nell'interpretazione della frase." });
+    const timedOut = error && (error.name === "TimeoutError" || error.name === "AbortError");
+    res.status(timedOut ? 504 : 500).json({
+      error: timedOut
+        ? `Gemini non ha risposto entro 12 secondi (modello richiesto: ${model}).`
+        : `Errore nell'interpretazione: ${String(error && error.message || error).slice(0, 200)}`
+    });
   }
 }
