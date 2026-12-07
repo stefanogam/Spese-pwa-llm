@@ -1,5 +1,5 @@
 const STORAGE_KEY = "spese-pwa-locale-v66";
-const APP_VERSION = "V.116";
+const APP_VERSION = "V.117";
 const GOOGLE_CLIENT_ID = "307678452072-ggt9vfsaamel3i0lma1sb8vjug6p33so.apps.googleusercontent.com";
 const GOOGLE_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const GOOGLE_DRIVE_BACKUP_FILE_NAME = "spese-pwa-backup.json";
@@ -2009,11 +2009,17 @@ async function testAiConfig() {
     return;
   }
 
-  setAiConfigStatus("Provo…", "info");
+  setAiConfigStatus("Provo… (attendo al massimo 25 secondi)", "info");
 
   try {
     const headers = { "Content-Type": "application/json" };
     if (token) headers["X-App-Token"] = token;
+
+    // Senza un tempo massimo, se il servizio non risponde la prova resta
+    // appesa a "Provo…" senza dire nulla di utile.
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 25000);
+
     const response = await fetch(endpoint, {
       method: "POST",
       headers,
@@ -2021,11 +2027,25 @@ async function testAiConfig() {
         text: "prova: dieci euro di caffè oggi",
         categories: state.categories,
         today: getTodayDateString()
-      })
+      }),
+      signal: controller.signal
     });
+    window.clearTimeout(timeout);
 
     if (!response.ok) {
-      setAiConfigStatus(`Il servizio ha risposto ${response.status}. Controlla indirizzo, parola segreta e origine autorizzata su Vercel.`, "error");
+      // Il dettaglio del server è la parte utile: va mostrato, non nascosto.
+      let detail = "";
+      try {
+        const payload = await response.json();
+        if (payload) {
+          if (payload.error) detail += ` ${payload.error}`;
+          if (payload.originRicevuta) detail += ` Origine inviata dall'app: ${payload.originRicevuta}.`;
+          if (Array.isArray(payload.originAmmesse) && payload.originAmmesse.length) {
+            detail += ` Ammesse su Vercel: ${payload.originAmmesse.join(", ")}.`;
+          }
+        }
+      } catch { /* risposta non JSON */ }
+      setAiConfigStatus(`Il servizio ha risposto ${response.status}.${detail || " Controlla indirizzo, parola segreta e origine autorizzata su Vercel."}`, "error");
       return;
     }
 
@@ -2037,8 +2057,13 @@ async function testAiConfig() {
         : "Connessione riuscita, ma la frase di prova non è stata interpretata: verifica il modello configurato su Vercel.",
       Number.isFinite(amount) && amount > 0 ? "ok" : "warn"
     );
-  } catch {
-    setAiConfigStatus("Non riesco a contattare il servizio: controlla l'indirizzo e che l'origine del sito sia autorizzata su Vercel.", "error");
+  } catch (error) {
+    setAiConfigStatus(
+      error && error.name === "AbortError"
+        ? "Il servizio non ha risposto entro 25 secondi: guarda i Logs del progetto su Vercel, di solito è la chiamata a Gemini che fallisce (nome del modello o chiave)."
+        : "Non riesco a contattare il servizio: controlla l'indirizzo e che l'origine del sito sia autorizzata su Vercel.",
+      "error"
+    );
   }
 }
 

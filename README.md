@@ -1,5 +1,12 @@
 # Spese Mensili - PWA locale v16
 
+## Modifiche V.117
+
+Diagnostica della dettatura: la prova di connessione non resta più appesa e spiega cosa non va.
+
+- "Prova la connessione" ha ora un tempo massimo di 25 secondi: prima, se il servizio non rispondeva, restava indefinitamente su "Provo…" senza dire nulla.
+- In caso di errore viene mostrato il messaggio del servizio, non solo il codice: compresa l'origine effettivamente inviata dall'app e quelle ammesse su Vercel, che sono le informazioni necessarie per configurare ALLOWED_ORIGIN senza tentativi.
+
 ## Modifiche V.116
 
 Dettatura delle spese: parli, e il form si compila da solo.
