@@ -160,13 +160,19 @@ export default async function handler(req, res) {
     ? body.today
     : new Date().toISOString().slice(0, 10);
 
-  const model = process.env.GEMINI_MODEL || DEFAULT_MODEL;
+  const configuredModel = String(process.env.GEMINI_MODEL || "").trim();
+  const model = configuredModel || DEFAULT_MODEL;
+  const thinkingSetting = String(process.env.GEMINI_THINKING || "MINIMAL").trim();
+  const thinkingLevel = thinkingSetting.toLowerCase() === "off" ? null : thinkingSetting.toUpperCase();
+  const modelSource = configuredModel
+    ? "da GEMINI_MODEL"
+    : "PREDEFINITO: GEMINI_MODEL non risulta impostata (aggiungila su Vercel e fai Redeploy)";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
   try {
     const geminiResponse = await fetch(url, {
       method: "POST",
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(25000),
       headers: {
         "Content-Type": "application/json",
         "x-goog-api-key": apiKey
@@ -177,7 +183,13 @@ export default async function handler(req, res) {
         generationConfig: {
           temperature: 0,
           responseMimeType: "application/json",
-          responseSchema: RESPONSE_SCHEMA
+          responseSchema: RESPONSE_SCHEMA,
+          // I modelli recenti "ragionano" prima di rispondere: su un compito
+          // di sola estrazione è tempo sprecato e fa scadere l'attesa.
+          // Con GEMINI_THINKING=off il campo non viene inviato affatto
+          // (serve per i modelli che non lo accettano: in tal caso Gemini
+          // risponderebbe 400).
+          ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {})
         }
       })
     });
@@ -186,7 +198,7 @@ export default async function handler(req, res) {
       const detail = await geminiResponse.text();
       console.error("Errore Gemini:", geminiResponse.status, detail.slice(0, 500));
       res.status(502).json({
-        error: `Gemini ha risposto ${geminiResponse.status} per il modello "${model}". Se è 404, il modello non esiste per questa chiave: imposta GEMINI_MODEL su Vercel.`
+        error: `Gemini ha risposto ${geminiResponse.status} per il modello "${model}" (${modelSource}). Se è 404 il nome del modello non vale per questa chiave; se è 400 prova a impostare GEMINI_THINKING=off su Vercel, perché questo modello potrebbe non accettare il livello di ragionamento.`
       });
       return;
     }
@@ -219,14 +231,16 @@ export default async function handler(req, res) {
       notes: parsed.notes ? String(parsed.notes).slice(0, 200) : "",
       sourceText: text,
       originRicevuta: cors.origin || "(nessuna origine inviata)",
-      modello: model
+      modello: model,
+      modelloOrigine: modelSource,
+      ragionamento: thinkingLevel || "non inviato"
     });
   } catch (error) {
     console.error("Errore interno:", error);
     const timedOut = error && (error.name === "TimeoutError" || error.name === "AbortError");
     res.status(timedOut ? 504 : 500).json({
       error: timedOut
-        ? `Gemini non ha risposto entro 12 secondi (modello richiesto: ${model}).`
+        ? `Gemini non ha risposto entro 25 secondi. Modello richiesto: "${model}" (${modelSource}).`
         : `Errore nell'interpretazione: ${String(error && error.message || error).slice(0, 200)}`
     });
   }
